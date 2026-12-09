@@ -40,4 +40,3 @@ Os obstáculos surgem progressivamente de acordo com a pontuação atual:
 ## Estrutura do Projeto
 
 * `jogo-do-tecnico.html` — Arquivo único contendo marcação, estilos, renderização 2D no canvas e lógica completa do jogo.
-```[cite: 1]
