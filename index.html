@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Corrida do Técnico</title>
 <style>
-  body { margin:0; padding:16px; font-family:monospace; background:#eef2f5; text-align:center; color:#222; }
-  canvas { width:100%; max-width:800px; background:#fff; border:2px solid #333; border-radius:8px; touch-action:none; }
+  body { margin:0; padding:12px; font-family:monospace; background:#eef2f5; text-align:center; color:#222; }
+  canvas { display:block; margin:0 auto; background:#fff; border:2px solid #333; border-radius:8px; touch-action:none; }
   button { font:bold 16px monospace; padding:12px 24px; margin:6px; touch-action:none; user-select:none; }
 </style>
 </head>
@@ -23,7 +23,7 @@
 (function () {
   const canvas = document.getElementById('jogo');
   const ctx = canvas.getContext('2d');
-  const CHAO = 210;
+  let CHAO = 210, ALTURA = 250, fonte = 16;   // ALTURA e CHAO se adaptam à tela
   let desloc = 0, msgFim = '', tec, obstaculos, vel, pontos, espera, estado = 'inicio', recorde = 0, abaixando = false;
 
   try { recorde = Number(localStorage.getItem('recordeTecnico')) || 0; } catch (e) {}
@@ -75,8 +75,8 @@
 
   function atualizar(dt) {
     pontos += dt * 10;
-    // aceleração contínua: +9 px/s a cada segundo, até 1500 px/s (~4,2x)
-    vel = Math.min(1500, 350 + pontos * 0.9);
+    // aceleração contínua: +12 px/s a cada segundo, até 2000 px/s (~5,6x)
+    vel = Math.min(2000, 360 + pontos * 1.2);
     desloc += vel * dt;
 
     tec.vy -= (abaixando ? 4200 : 2100) * dt;
@@ -298,14 +298,14 @@
     desenharTecnico();
 
     ctx.fillStyle = '#222';
-    ctx.font = 'bold 16px monospace';
+    ctx.font = 'bold ' + fonte + 'px monospace';
     ctx.textAlign = 'right';
-    ctx.fillText('Vel: ' + (vel / 360).toFixed(1) + 'x   Pontos: ' + Math.floor(pontos) + '   Recorde: ' + recorde, 785, 25);
+    ctx.fillText('Vel: ' + (vel / 360).toFixed(1) + 'x   Pontos: ' + Math.floor(pontos) + '   Recorde: ' + recorde, 785, fonte + 8);
     ctx.textAlign = 'center';
-    if (estado === 'inicio') ctx.fillText('Pressione Espaço ou toque para começar', 400, 90);
+    if (estado === 'inicio') ctx.fillText('Pressione Espaço ou toque para começar', 400, 90 + fonte);
     if (estado === 'fim') {
-      ctx.fillText(msgFim, 400, 80);
-      ctx.fillText('Pressione Espaço ou toque para reiniciar', 400, 105);
+      ctx.fillText(msgFim, 400, 70 + fonte);
+      ctx.fillText('Pressione Espaço ou toque para reiniciar', 400, 75 + fonte * 2.2);
     }
   }
 
@@ -313,7 +313,11 @@
   function loop(agora) {
     const dt = Math.min((agora - anterior) / 1000, 0.033);
     anterior = agora;
-    if (estado === 'jogando') atualizar(dt);
+    if (estado === 'jogando') {
+      // passos pequenos: em alta velocidade o técnico não "atravessa" obstáculos
+      const n = Math.ceil(dt / 0.01);
+      for (let i = 0; i < n && estado === 'jogando'; i++) atualizar(dt / n);
+    }
     desenhar();
     requestAnimationFrame(loop);
   }
@@ -331,7 +335,38 @@
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev =>
     btn.addEventListener(ev, () => abaixando = false));
 
+  // ---------- ajuste à tela ----------
+  // Largura lógica fixa (800). A altura lógica cresce em telas altas (celular em pé),
+  // e a tela inteira é aproveitada sem distorcer nada.
+  function ajustarTela() {
+    const dpr = window.devicePixelRatio || 1;
+    const largDisp = document.documentElement.clientWidth - 24 - 4;
+    const extra = document.body.offsetHeight - canvas.offsetHeight;  // título, botões, texto
+    const altDisp = Math.max(120, window.innerHeight - extra - 4);
+
+    let w = Math.max(280, largDisp);
+    let altLog = 800 * altDisp / w;
+    if (altLog < 250) { altLog = 250; w = Math.max(280, Math.min(largDisp, altDisp * 800 / 250)); }
+    altLog = Math.min(500, Math.round(altLog));
+    const h = Math.round(w * altLog / 800);
+
+    const novoChao = altLog - 40;
+    if (obstaculos) for (const o of obstaculos) o.y += novoChao - CHAO;
+    ALTURA = altLog;
+    CHAO = novoChao;
+
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.round(w * dpr);          // resolução real: imagem nítida
+    canvas.height = Math.round(h * dpr);
+    fonte = Math.min(26, Math.max(16, Math.round(14 / (w / 800))));  // texto legível em telas pequenas
+    ctx.setTransform(canvas.width / 800, 0, 0, canvas.height / ALTURA, 0, 0);
+  }
+  window.addEventListener('resize', ajustarTela);
+  window.addEventListener('orientationchange', ajustarTela);
+
   reiniciar();
+  ajustarTela();
   requestAnimationFrame(loop);
 })();
 </script>
