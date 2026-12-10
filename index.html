@@ -75,8 +75,8 @@
 
   function atualizar(dt) {
     pontos += dt * 10;
-    // aceleração contínua: +9 px/s a cada segundo, até 1300 px/s (~3,6x)
-    vel = Math.min(1300, 360 + pontos * 0.9);
+    // aceleração contínua: +9 px/s a cada segundo, até 1500 px/s (~4,2x)
+    vel = Math.min(1500, 350 + pontos * 0.9);
     desloc += vel * dt;
 
     tec.vy -= (abaixando ? 4200 : 2100) * dt;
