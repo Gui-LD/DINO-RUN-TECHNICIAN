@@ -16,15 +16,17 @@
 <div>
   <button id="pular">▲ Pular</button>
   <button id="abaixar">▼ Abaixar</button>
+  <button id="botaoMusica">🎵 Música</button>
+  <button id="botaoSons">🔊 Sons</button>
 </div>
-<p>Espaço ou ↑ para pular, ↓ para abaixar. No celular, use os botões.</p>
+<p>Espaço ou ↑ para pular, ↓ para abaixar, M liga/desliga a música, N liga/desliga os sons. No celular, use os botões.</p>
 
 <script>
 (function () {
   const canvas = document.getElementById('jogo');
   const ctx = canvas.getContext('2d');
   let CHAO = 210, ALTURA = 250, fonte = 16;   // ALTURA e CHAO se adaptam à tela
-  let desloc = 0, msgFim = '', tec, obstaculos, vel, pontos, espera, estado = 'inicio', recorde = 0, abaixando = false;
+  let desloc = 0, proxMarco = 100, msgFim = '', tec, obstaculos, vel, pontos, espera, estado = 'inicio', recorde = 0, abaixando = false;
 
   try { recorde = Number(localStorage.getItem('recordeTecnico')) || 0; } catch (e) {}
 
@@ -34,16 +36,20 @@
     vel = 360;
     pontos = 0;
     espera = 0.8;
+    proxMarco = 100;
   }
 
   function pular() {
+    iniciarAudio();
     if (estado !== 'jogando') {
       if (estado === 'fim' && performance.now() - fimEm < 500) return;
       reiniciar();
       estado = 'jogando';
+      sfxInicio();
+      iniciarMusica();
       return;
     }
-    if (tec.altura === 0) tec.vy = 720;
+    if (tec.altura === 0) { tec.vy = 720; sfxPulo(); }
   }
 
   let fimEm = 0;
@@ -75,6 +81,7 @@
 
   function atualizar(dt) {
     pontos += dt * 10;
+    if (pontos >= proxMarco) { sfxMarco(); proxMarco += 100; }
     // aceleração contínua: +12 px/s a cada segundo, até 2000 px/s (~5,6x)
     vel = Math.min(2000, 360 + pontos * 1.2);
     desloc += vel * dt;
@@ -98,6 +105,8 @@
           t.y < o.y + o.h - 3 && t.y + t.h > o.y + 3) {
         estado = 'fim';
         msgFim = o.tipo === 'virus' ? 'SISTEMA INFECTADO!' : 'VOCÊ ORGANIZOU MAL A SALA!';
+        pararMusica();
+        sfxFim(o.tipo === 'virus');
         fimEm = performance.now();
         if (pontos > recorde) {
           recorde = Math.floor(pontos);
@@ -324,16 +333,166 @@
 
   document.addEventListener('keydown', e => {
     if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); if (!e.repeat) pular(); }
-    if (e.code === 'ArrowDown') { e.preventDefault(); abaixando = true; }
+    if (e.code === 'ArrowDown') { e.preventDefault(); comecarAbaixar(); }
+    if (e.code === 'KeyM' && !e.repeat) alternarMusica();
+    if (e.code === 'KeyN' && !e.repeat) alternarSons();
   });
   document.addEventListener('keyup', e => { if (e.code === 'ArrowDown') abaixando = false; });
 
   canvas.addEventListener('pointerdown', pular);
   document.getElementById('pular').addEventListener('pointerdown', pular);
   const btn = document.getElementById('abaixar');
-  btn.addEventListener('pointerdown', () => abaixando = true);
+  btn.addEventListener('pointerdown', comecarAbaixar);
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev =>
     btn.addEventListener(ev, () => abaixando = false));
+
+  // ---------- áudio (Web Audio API: tudo sintetizado, sem arquivos) ----------
+  let ac = null, busMusica = null, busSfx = null, canal = null, mudoMusica = false, mudoSfx = false, musicaOn = false, timerMusica = null, passo = 0, proxTempo = 0;
+  try {
+    mudoMusica = localStorage.getItem('mudoMusicaTecnico') === '1';
+    mudoSfx = localStorage.getItem('mudoSonsTecnico') === '1';
+  } catch (e) {}
+
+  function iniciarAudio() {
+    try {
+      if (!ac) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ac = new AC();
+        const master = ac.createGain();
+        master.gain.value = 0.5;
+        master.connect(ac.destination);
+        busMusica = ac.createGain(); busMusica.gain.value = mudoMusica ? 0 : 1; busMusica.connect(master);
+        busSfx = ac.createGain();    busSfx.gain.value = mudoSfx ? 0 : 1;       busSfx.connect(master);
+        canal = busSfx;
+      }
+      if (ac.state === 'suspended') ac.resume();
+    } catch (e) { ac = null; }
+  }
+
+  function nota(freq, dur, tipo, vol, quando, ate) {
+    if (!ac) return;
+    const t = quando || ac.currentTime;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = tipo;
+    o.frequency.setValueAtTime(freq, t);
+    if (ate) o.frequency.exponentialRampToValueAtTime(ate, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(canal);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+
+  function ruido(dur, vol, quando, filtro) {
+    if (!ac) return;
+    const t = quando || ac.currentTime;
+    const buf = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * dur)), ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const f = ac.createBiquadFilter(); f.type = filtro > 3000 ? 'highpass' : 'lowpass'; f.frequency.value = filtro;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f); f.connect(g); g.connect(canal);
+    src.start(t);
+  }
+
+  function sfxPulo()  { nota(280, 0.16, 'square', 0.18, 0, 640); }
+  function sfxAbaixar() { nota(220, 0.09, 'triangle', 0.2, 0, 110); }
+  function sfxMarco() {
+    const t = ac ? ac.currentTime : 0;
+    nota(880, 0.08, 'square', 0.14, t);
+    nota(1320, 0.14, 'square', 0.14, t + 0.08);
+  }
+  function sfxInicio() {
+    const t = ac ? ac.currentTime : 0;
+    [440, 554, 659, 880].forEach((f, i) => nota(f, 0.09, 'square', 0.14, t + i * 0.07));
+  }
+  function sfxFim(virus) {
+    if (!ac) return;
+    if (virus) {                                   // glitch descendente
+      nota(500, 0.7, 'sawtooth', 0.22, 0, 40);
+      nota(380, 0.5, 'square', 0.12, ac.currentTime + 0.05, 60);
+      ruido(0.4, 0.18, 0, 4000);
+    } else {                                       // pancada de equipamento caindo
+      ruido(0.5, 0.5, 0, 900);
+      nota(140, 0.35, 'sine', 0.5, 0, 40);
+      ruido(0.15, 0.2, ac.currentTime + 0.12, 5000);
+    }
+  }
+
+  // trilha: Lá menor (Am - F - C - G), baixo + arpejo + bumbo + chimbal; acelera com o jogo
+  const RAIZES = [45, 41, 48, 43];
+  const ACORDES = [[0, 3, 7], [0, 4, 7], [0, 4, 7], [0, 4, 7]];
+  const ARP = [0, 1, 2, 1, 0, 2, 1, 2];
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+
+  function agendarPasso(t) {
+    const c = Math.floor(passo / 8) % 4, k = passo % 8;
+    const raiz = RAIZES[c], iv = ACORDES[c];
+    const dur = 60 / bpm() / 4;
+    canal = busMusica;                              // notas desta função vão para o canal da música
+    if (k % 2 === 0) nota(hz(raiz + (k % 4 === 2 ? 12 : 0)), dur * 1.6, 'square', 0.09, t);
+    nota(hz(raiz + 24 + iv[ARP[k]]), dur * 0.9, 'square', 0.035, t);
+    if (k === 0 || k === 4) nota(130, 0.12, 'sine', 0.35, t, 45);
+    if (k % 2 === 1) ruido(0.04, 0.05, t, 7000);
+    if (passo % 32 === 31) nota(hz(raiz + 36 + iv[2]), dur * 1.5, 'triangle', 0.05, t);
+    passo = (passo + 1) % 32;
+    canal = busSfx;
+  }
+
+  function bpm() { return Math.min(190, 110 + (vel - 360) / 1640 * 80); }
+
+  function iniciarMusica() {
+    if (!ac || musicaOn) return;
+    musicaOn = true; passo = 0; proxTempo = ac.currentTime + 0.1;
+    timerMusica = setInterval(() => {
+      while (proxTempo < ac.currentTime + 0.15) {
+        agendarPasso(proxTempo);
+        proxTempo += 60 / bpm() / 4;
+      }
+    }, 40);
+  }
+  function pararMusica() {
+    musicaOn = false;
+    clearInterval(timerMusica);
+  }
+
+  function atualizarBotoes() {
+    document.getElementById('botaoMusica').textContent = mudoMusica ? '🔇 Música' : '🎵 Música';
+    document.getElementById('botaoSons').textContent = mudoSfx ? '🔇 Sons' : '🔊 Sons';
+  }
+  function alternarMusica() {
+    iniciarAudio();
+    mudoMusica = !mudoMusica;
+    if (busMusica) busMusica.gain.value = mudoMusica ? 0 : 1;
+    try { localStorage.setItem('mudoMusicaTecnico', mudoMusica ? '1' : '0'); } catch (e) {}
+    atualizarBotoes();
+  }
+  function alternarSons() {
+    iniciarAudio();
+    mudoSfx = !mudoSfx;
+    if (busSfx) busSfx.gain.value = mudoSfx ? 0 : 1;
+    try { localStorage.setItem('mudoSonsTecnico', mudoSfx ? '1' : '0'); } catch (e) {}
+    atualizarBotoes();
+  }
+  function comecarAbaixar() {
+    iniciarAudio();
+    if (!abaixando && estado === 'jogando' && tec.altura === 0) sfxAbaixar();
+    abaixando = true;
+  }
+
+  // pausa o som quando a aba fica em segundo plano
+  document.addEventListener('visibilitychange', () => {
+    if (!ac) return;
+    if (document.hidden) ac.suspend();
+    else if (estado === 'jogando') ac.resume();
+  });
+  document.getElementById('botaoMusica').addEventListener('click', alternarMusica);
+  document.getElementById('botaoSons').addEventListener('click', alternarSons);
+  atualizarBotoes();
 
   // ---------- ajuste à tela ----------
   // Largura lógica fixa (800). A altura lógica cresce em telas altas (celular em pé),
